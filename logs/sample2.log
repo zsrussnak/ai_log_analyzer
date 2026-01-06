@@ -1,0 +1,6 @@
+INFO Application started
+INFO User logged in
+WARNING Disk space low
+ERROR Failed to load configuration
+INFO Retrying connection
+ERROR Connection timeout
