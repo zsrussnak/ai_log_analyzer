@@ -3,94 +3,83 @@ import os
 import glob
 import csv
 import json
+from openai import OpenAI
 
-parser = argparse.ArgumentParser(description="Simple Log Analyzer")
+client = OpenAI()
 
-parser.add_argument(
-    "logfiles", help="Path to the log file(s), can use wildcards e.g. logs/*.log"
-)
+parser = argparse.ArgumentParser(description="Log Analyzer with AI Summary")
 
-parser.add_argument("--verbose", action="store_true", help="Detailed output")
-parser.add_argument("--errors-only", action="store_true", help="Show only ERROR count")
-parser.add_argument("--export-errors", action="store_true", help="Export ERROR lines")
-parser.add_argument("--export-csv", action="store_true", help="Export summary CSV")
-parser.add_argument("--export-json", action="store_true", help="Export summary JSON")
+parser.add_argument("logfiles", help="Log files path (e.g. logs/*.log)")
+parser.add_argument("--verbose", action="store_true")
+parser.add_argument("--errors-only", action="store_true")
+parser.add_argument("--export-errors", action="store_true")
+parser.add_argument("--export-csv", action="store_true")
+parser.add_argument("--export-json", action="store_true")
+parser.add_argument("--ai-summary", action="store_true", help="Generate AI summary")
 
 args = parser.parse_args()
 
-file_list = glob.glob(args.logfiles)
-if not file_list:
-    print("No files found for pattern:", args.logfiles)
+files = glob.glob(args.logfiles)
+if not files:
+    print("No log files found.")
     exit(1)
 
-logs_folder = "logs"
-os.makedirs(logs_folder, exist_ok=True)
-
+os.makedirs("logs", exist_ok=True)
 summary_data = []
 
-for log_file_path in file_list:
-    error_count = 0
-    warning_count = 0
-    info_count = 0
+for path in files:
+    info = warning = error = 0
     error_lines = []
 
-    with open(log_file_path, "r") as file:
-        for line in file:
+    with open(path) as f:
+        for line in f:
             if "ERROR" in line:
-                error_count += 1
+                error += 1
                 error_lines.append(line)
             elif "WARNING" in line:
-                warning_count += 1
+                warning += 1
             elif "INFO" in line:
-                info_count += 1
+                info += 1
 
-    total = info_count + warning_count + error_count
-    base_name = os.path.basename(log_file_path)
+    total = info + warning + error
+    name = os.path.basename(path)
 
     summary_data.append(
-        {
-            "file": base_name,
-            "info": info_count,
-            "warning": warning_count,
-            "error": error_count,
-            "total": total,
-        }
+        {"file": name, "info": info, "warning": warning, "error": error, "total": total}
     )
 
-    print(f"\nLog summary for: {base_name}")
+    print(f"\n{name}")
+    print("INFO:", info)
+    print("WARNING:", warning)
+    print("ERROR:", error)
 
-    if args.errors_only:
-        print("ERROR:", error_count)
-    elif args.verbose:
-        print("INFO:", info_count)
-        print("WARNING:", warning_count)
-        print("ERROR:", error_count)
-        print("TOTAL:", total)
-    else:
-        print("INFO:", info_count)
-        print("WARNING:", warning_count)
-        print("ERROR:", error_count)
+# --- AI SUMMARY ---
+if args.ai_summary:
+    prompt = (
+        "You are a senior DevOps engineer. "
+        "Analyze the following log summary and provide a short, clear explanation "
+        "of potential issues and recommendations:\n\n"
+        f"{json.dumps(summary_data, indent=2)}"
+    )
 
-    # --- ERROR EXPORT ---
-    if args.export_errors and error_lines:
-        output_file = os.path.join(logs_folder, f"errors_{base_name}")
-        with open(output_file, "w") as out:
-            out.writelines(error_lines)
-        print(f"ERROR lines exported to: {output_file}")
+    response = client.chat.completions.create(
+        model="gpt-4o-mini",
+        messages=[
+            {"role": "system", "content": "You analyze application logs."},
+            {"role": "user", "content": prompt},
+        ],
+    )
 
-# --- CSV EXPORT ---
+    print("\n🧠 AI SUMMARY")
+    print(response.choices[0].message.content)
+
+# --- EXPORTS ---
 if args.export_csv:
-    csv_path = os.path.join(logs_folder, "report.csv")
-    with open(csv_path, "w", newline="") as csvfile:
-        fieldnames = ["file", "info", "warning", "error", "total"]
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+    with open("logs/report.csv", "w", newline="") as f:
+        writer = csv.DictWriter(f, fieldnames=summary_data[0].keys())
         writer.writeheader()
         writer.writerows(summary_data)
-    print(f"\nCSV report created: {csv_path}")
 
-# --- JSON EXPORT ---
 if args.export_json:
-    json_path = os.path.join(logs_folder, "report.json")
-    with open(json_path, "w") as jsonfile:
-        json.dump(summary_data, jsonfile, indent=4)
-    print(f"JSON report created: {json_path}")
+    with open("logs/report.json", "w") as f:
+        json.dump(summary_data, f, indent=4)
