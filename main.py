@@ -1,85 +1,46 @@
 import argparse
-import os
-import glob
-import csv
-import json
+from glob import glob
+from log_parser import parse_log_lines
+from file_reader import read_log_file
 from openai import OpenAI
 
-client = OpenAI()
 
-parser = argparse.ArgumentParser(description="Log Analyzer with AI Summary")
+def main():
+    parser = argparse.ArgumentParser(description="AI Log Analyzer")
+    parser.add_argument("files", help="Log files (supports wildcards)")
+    parser.add_argument("--ai-summary", action="store_true", help="Generate AI summary")
 
-parser.add_argument("logfiles", help="Log files path (e.g. logs/*.log)")
-parser.add_argument("--verbose", action="store_true")
-parser.add_argument("--errors-only", action="store_true")
-parser.add_argument("--export-errors", action="store_true")
-parser.add_argument("--export-csv", action="store_true")
-parser.add_argument("--export-json", action="store_true")
-parser.add_argument("--ai-summary", action="store_true", help="Generate AI summary")
+    args = parser.parse_args()
 
-args = parser.parse_args()
+    files = glob(args.files)
+    if not files:
+        print("No log files found.")
+        return
 
-files = glob.glob(args.logfiles)
-if not files:
-    print("No log files found.")
-    exit(1)
+    aggregated_counts = {}
 
-os.makedirs("logs", exist_ok=True)
-summary_data = []
+    for path in files:
+        lines = read_log_file(path)
+        counts = parse_log_lines(lines)
+        print(path)
+        for level, count in counts.items():
+            print(f"{level}: {count}")
 
-for path in files:
-    info = warning = error = 0
-    error_lines = []
+        for k, v in counts.items():
+            aggregated_counts[k] = aggregated_counts.get(k, 0) + v
 
-    with open(path) as f:
-        for line in f:
-            if "ERROR" in line:
-                error += 1
-                error_lines.append(line)
-            elif "WARNING" in line:
-                warning += 1
-            elif "INFO" in line:
-                info += 1
+    if args.ai_summary:
+        client = OpenAI()
+        response = client.chat.completions.create(
+            model="gpt-4.1-mini",
+            messages=[
+                {"role": "system", "content": "You summarize log statistics."},
+                {"role": "user", "content": str(aggregated_counts)},
+            ],
+        )
+        print("\nAI SUMMARY:")
+        print(response.choices[0].message.content)
 
-    total = info + warning + error
-    name = os.path.basename(path)
 
-    summary_data.append(
-        {"file": name, "info": info, "warning": warning, "error": error, "total": total}
-    )
-
-    print(f"\n{name}")
-    print("INFO:", info)
-    print("WARNING:", warning)
-    print("ERROR:", error)
-
-# --- AI SUMMARY ---
-if args.ai_summary:
-    prompt = (
-        "You are a senior DevOps engineer. "
-        "Analyze the following log summary and provide a short, clear explanation "
-        "of potential issues and recommendations:\n\n"
-        f"{json.dumps(summary_data, indent=2)}"
-    )
-
-    response = client.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[
-            {"role": "system", "content": "You analyze application logs."},
-            {"role": "user", "content": prompt},
-        ],
-    )
-
-    print("\n🧠 AI SUMMARY")
-    print(response.choices[0].message.content)
-
-# --- EXPORTS ---
-if args.export_csv:
-    with open("logs/report.csv", "w", newline="") as f:
-        writer = csv.DictWriter(f, fieldnames=summary_data[0].keys())
-        writer.writeheader()
-        writer.writerows(summary_data)
-
-if args.export_json:
-    with open("logs/report.json", "w") as f:
-        json.dump(summary_data, f, indent=4)
+if __name__ == "__main__":
+    main()
